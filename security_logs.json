@@ -1,0 +1,164 @@
+[
+  {
+    "time": "2026-12-22T08:55:18.874Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "Local File Inclusion (LFI)",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T08:56:32.735Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "SQL Injection",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T09:03:46.952Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "Command Injection",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:00:22.292Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:00:49.356Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "XSS",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:19:30.817Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:19:57.725Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "XSS",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:25:04.213Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/home",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:27:16.249Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:27:36.348Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:27:38.003Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:28:03.722Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "SQL Injection",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:28:33.078Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "Local File Inclusion (LFI)",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:28:53.292Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "Local File Inclusion (LFI)",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-22T10:29:13.984Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/scanner",
+    "threatType": "Command Injection",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-23T13:56:16.923Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/home",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  },
+  {
+    "time": "2026-12-23T13:57:27.934Z",
+    "ip": "::1",
+    "status": "BLOCKED",
+    "method": "GET",
+    "url": "/search?q=<script>alert(1)</script>",
+    "threatType": "XSS",
+    "message": "Suspicious request pattern detected."
+  },
+  {
+    "time": "2026-12-23T14:04:00.289Z",
+    "ip": "::1",
+    "status": "SAFE",
+    "method": "GET",
+    "url": "/home",
+    "threatType": "None",
+    "message": "No known suspicious pattern detected."
+  }
+]

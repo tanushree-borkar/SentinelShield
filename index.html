@@ -1,0 +1,456 @@
+﻿
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <meta name="description"
+        content="SentinelShield - Web Protection and Intrusion Detection Security Operations Dashboard">
+
+    <meta name="theme-color" content="#080b13">
+
+    <title>SentinelShield | Security Operations Center</title>
+
+    <link rel="stylesheet" href="style.css">
+    <script src="script.js" defer></script>
+</head>
+
+<body>
+
+<div class="app">
+
+    <aside class="sidebar">
+
+        <div class="logo">
+            <h2>◈ SENTINEL<span>SHIELD</span></h2>
+            <p>ADVANCED SECURITY SYSTEM</p>
+        </div>
+
+        <nav aria-label="Main navigation">
+            <a href="#dashboard">◈ Dashboard</a>
+            <a href="#analytics">▤ Threat Analytics</a>
+            <a href="#scanner">⌕ Request Scanner</a>
+            <a href="#inspector">⌘ HTTP Inspector</a>
+            <a href="#ipMonitoring">◉ IP Monitoring</a>
+            <a href="#logs">▣ Security Logs</a>
+        </nav>
+
+        <div class="sidebar-bottom">
+            <p>BACKEND STATUS</p>
+            <h3 id="backendStatus" aria-live="polite">
+                CONNECTING...
+            </h3>
+            <p>SentinelShield v3.0</p>
+        </div>
+
+    </aside>
+
+    <main class="main-content">
+
+        <header class="topbar">
+
+            <div>
+                <h2>Security Operations Center</h2>
+                <p>Live Web Protection & Threat Monitoring</p>
+            </div>
+
+            <div class="system-info">
+                <span id="systemStatus" aria-live="polite">
+                    CHECKING...
+                </span>
+
+                <p id="liveClock">Loading...</p>
+            </div>
+
+        </header>
+
+        <!-- DASHBOARD -->
+
+        <section id="dashboard" class="section">
+
+            <div class="section-heading">
+                <h1>Dashboard Overview</h1>
+                <p>
+                    Monitor application security activity
+                    and detection events.
+                </p>
+            </div>
+
+            <div class="alert-panel" id="securityAlert">
+                <div>
+                    <h3 id="alertStatus">SYSTEM NORMAL</h3>
+                    <p id="alertMessage">
+                        Waiting for security events...
+                    </p>
+                </div>
+            </div>
+
+            <div class="panel">
+
+                <h3>◈ LIVE SECURITY MONITOR</h3>
+
+                <p>
+                    Monitoring backend activity and recorded
+                    security events.
+                </p>
+
+                <div class="category-grid">
+
+                    <p>
+                        MONITORING MODE
+                        <strong>ACTIVE POLLING</strong>
+                    </p>
+
+                    <p>
+                        LOG STORAGE
+                        <strong>PERSISTENT</strong>
+                    </p>
+
+                    <p>
+                        DETECTION ENGINE
+                        <strong>PATTERN BASED</strong>
+                    </p>
+
+                    <p>
+                        DATA REFRESH
+                        <strong>5 SECONDS</strong>
+                    </p>
+
+                </div>
+
+            </div>
+
+            <div class="stats-grid">
+
+                <div class="stat-card">
+                    <p>TOTAL REQUESTS</p>
+                    <h2 id="totalRequests">0</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>THREAT EVENTS</p>
+                    <h2 id="threats">0</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>BLOCKED REQUESTS</p>
+                    <h2 id="blocked">0</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>SAFE REQUESTS</p>
+                    <h2 id="safeRequests">0</h2>
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- THREAT ANALYTICS -->
+
+        <section id="analytics" class="section">
+
+            <div class="section-heading">
+                <h1>Threat Analytics</h1>
+                <p>
+                    Category-wise detected security indicators.
+                </p>
+            </div>
+
+            <div class="panel">
+
+                <h3>Threat Distribution</h3>
+
+                <div class="category-grid">
+
+                    <p>
+                        SQL Injection
+                        <strong id="sqlCount">0</strong>
+                    </p>
+
+                    <p>
+                        XSS
+                        <strong id="xssCount">0</strong>
+                    </p>
+
+                    <p>
+                        Local File Inclusion
+                        <strong id="lfiCount">0</strong>
+                    </p>
+
+                    <p>
+                        Path Traversal
+                        <strong id="pathCount">0</strong>
+                    </p>
+
+                    <p>
+                        Command Injection
+                        <strong id="commandCount">0</strong>
+                    </p>
+
+                </div>
+
+                <div
+                    id="threatChart"
+                    aria-label="Threat distribution chart"
+                    aria-live="polite">
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- REQUEST SCANNER -->
+
+        <section id="scanner" class="section">
+
+            <div class="section-heading">
+                <h1>Request Scanner</h1>
+                <p>
+                    Scan sample text using the backend
+                    detection engine.
+                </p>
+            </div>
+
+            <div class="panel">
+
+                <label for="requestInput">
+                    REQUEST INPUT
+                </label>
+
+                <textarea
+                    id="requestInput"
+                    rows="5"
+                    placeholder="Enter a sample request to scan..."
+                ></textarea>
+
+                <button
+                    type="button"
+                    onclick="scanRequest()">
+                    INITIATE SECURITY SCAN →
+                </button>
+
+                <div
+                    id="result"
+                    class="result"
+                    aria-live="polite">
+                    Scanner ready. Waiting for input...
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- HTTP INSPECTOR -->
+
+        <section id="inspector" class="section">
+
+            <div class="section-heading">
+                <h1>HTTP Request Inspector</h1>
+                <p>Inspect a simulated HTTP request.</p>
+            </div>
+
+            <div class="panel">
+
+                <label for="httpMethod">
+                    HTTP METHOD
+                </label>
+
+                <select id="httpMethod">
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="DELETE">DELETE</option>
+                </select>
+
+                <label for="requestURL">
+                    REQUEST URL
+                </label>
+
+                <input
+                    id="requestURL"
+                    type="text"
+                    value="/example"
+                    placeholder="/example"
+                >
+
+                <label for="requestHeaders">
+                    REQUEST HEADERS (JSON)
+                </label>
+
+                <textarea
+                    id="requestHeaders"
+                    rows="3"
+                >{"Content-Type":"application/json"}</textarea>
+
+                <label for="requestBody">
+                    REQUEST BODY
+                </label>
+
+                <textarea
+                    id="requestBody"
+                    rows="4"
+                    placeholder="Enter a sample request body..."
+                ></textarea>
+
+                <button
+                    type="button"
+                    onclick="inspectRequest()">
+                    INSPECT HTTP REQUEST →
+                </button>
+
+                <div
+                    id="inspectionResult"
+                    class="result"
+                    aria-live="polite">
+                    HTTP Inspector ready.
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- IP MONITORING -->
+
+        <section id="ipMonitoring" class="section">
+
+            <div class="section-heading">
+                <h1>IP Monitoring Center</h1>
+                <p>
+                    Monitor request activity grouped by
+                    client IP address.
+                </p>
+            </div>
+
+            <div class="stats-grid">
+
+                <div class="stat-card">
+                    <p>TRACKED IP ADDRESSES</p>
+                    <h2 id="totalIPs">0</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>TOTAL IP REQUESTS</p>
+                    <h2 id="ipTotalRequests">0</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>SAFE REQUESTS</p>
+                    <h2 id="ipSafeRequests">0</h2>
+                </div>
+
+                <div class="stat-card">
+                    <p>BLOCKED REQUESTS</p>
+                    <h2 id="ipBlockedRequests">0</h2>
+                </div>
+
+            </div>
+
+            <div class="panel">
+
+                <h3>◉ CLIENT IP ACTIVITY</h3>
+
+                <p>
+                    Request statistics collected by the
+                    SentinelShield backend.
+                </p>
+
+                <button
+                    type="button"
+                    onclick="loadIPStats()">
+                    REFRESH IP DATA ↻
+                </button>
+
+                <div
+                    id="ipStatus"
+                    class="result"
+                    aria-live="polite">
+                    Waiting for IP monitoring data...
+                </div>
+
+                <div id="ipList">
+                    Loading IP statistics...
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- SECURITY LOGS -->
+
+        <section id="logs" class="section">
+
+            <div class="section-heading">
+                <h1>Security Event Logs</h1>
+                <p>
+                    Events recorded by the SentinelShield backend.
+                </p>
+            </div>
+
+            <div class="panel">
+
+                <h3>▣ LIVE SECURITY EVENT STREAM</h3>
+
+                <p>
+                    Saved events refresh automatically
+                    every 5 seconds.
+                </p>
+
+                <div class="log-actions">
+
+                    <button
+                        type="button"
+                        onclick="loadSavedLogs()">
+                        REFRESH LOGS
+                    </button>
+
+                    <button
+                        type="button"
+                        onclick="exportSecurityReport()">
+                        DOWNLOAD CSV REPORT ↓
+                    </button>
+
+                    <button
+                        type="button"
+                        onclick="downloadPDFReport()">
+                        DOWNLOAD PDF REPORT ↓
+                    </button>
+
+                </div>
+
+                <div
+                    id="logList"
+                    aria-live="polite">
+                    Loading security logs...
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- FOOTER -->
+
+        <footer>
+
+            <p>
+                SENTINELSHIELD |
+                WEB PROTECTION & INTRUSION DETECTION
+            </p>
+
+            <p>
+                Project Developer: Tanushree Borkar
+            </p>
+
+            <p>
+                Educational Security Monitoring System
+            </p>
+
+        </footer>
+
+    </main>
+
+</div>
+
+</body>
+</html>
