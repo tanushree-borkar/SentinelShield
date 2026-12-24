@@ -5,188 +5,267 @@ const fs = require("fs");
 const PDFDocument = require("pdfkit");
 
 const app = express();
-const PORT = 3000;
 
+const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const LOG_FILE = path.join(__dirname, "security_logs.json");
 
-app.disable("x-powered-by");
-app.use(express.json({ limit: "1mb" }));
-app.use(express.urlencoded({ extended: false, limit: "1mb" }));
+const MAX_REQUESTS = 10;
+const WINDOW_MS = 60 * 1000;
 
-// ==========================================
+const proxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
+
+if (Number.isInteger(proxyHops) && proxyHops >= 1 && proxyHops <= 3) {
+    app.set("trust proxy", proxyHops);
+} else {
+    app.set("trust proxy", false);
+}
+
+app.disable("x-powered-by");
+
+// =====================================
 // SECURITY HEADERS
-// ==========================================
+// =====================================
 
 app.use((req, res, next) => {
+    console.log("SECURITY MIDDLEWARE LOADED:", req.method, req.path);
+
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader(
+        "Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()"
+    );
     res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-DNS-Prefetch-Control", "off");
+    res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
+
+    console.log("SECURITY HEADERS SET:", res.getHeaders());
+
+    // DEBUG: Inspect headers immediately before response finishes.
+    res.on("finish", () => {
+        console.log("FINAL RESPONSE STATUS:", res.statusCode);
+        console.log("FINAL RESPONSE HEADERS:", res.getHeaders());
+    });
+
     next();
 });
 
-// ==========================================
-// LOG MANAGEMENT
-// ==========================================
+// =====================================
+// BODY PARSING
+// =====================================
 
-function readLogs() {
-    try {
-        if (!fs.existsSync(LOG_FILE)) {
-            fs.writeFileSync(LOG_FILE, "[]", "utf8");
-        }
+app.use(express.json({ limit: "100kb" }));
 
-        const data = JSON.parse(fs.readFileSync(LOG_FILE, "utf8"));
-        return Array.isArray(data) ? data : [];
-    } catch (error) {
-        console.error("Log read error:", error.message);
-        return [];
-    }
-}
+app.use(express.urlencoded({
+    extended: false,
+    limit: "100kb"
+}));
 
-function saveLog(log) {
-    try {
-        const logs = readLogs();
+// =====================================
+// DETECTION PATTERNS
+// =====================================
 
-        logs.push(log);
-
-        // Keep the latest 5000 records.
-        const recentLogs = logs.slice(-5000);
-
-        fs.writeFileSync(
-            LOG_FILE,
-            JSON.stringify(recentLogs, null, 2),
-            "utf8"
-        );
-    } catch (error) {
-        console.error("Log save error:", error.message);
-    }
-}
-
-function getClientIP(req) {
-    return req.socket.remoteAddress || "Unknown";
-}
-
-// ==========================================
-// THREAT DETECTION ENGINE
-// ==========================================
-
-const detectionPatterns = [
+const patterns = [
     {
-        category: "SQL Injection",
-        patterns: [
-            /'\s*OR\s+['"]?\w+['"]?\s*=\s*['"]?\w+/i,
-            /"\s*OR\s+["']?\w+["']?\s*=\s*["']?\w+/i,
-            /\bUNION\s+SELECT\b/i,
-            /\bSLEEP\s*\(\s*\d+\s*\)/i,
-            /\bWAITFOR\s+DELAY\b/i,
-            /;\s*(DROP|DELETE|UPDATE|INSERT)\s+/i
-        ]
+        type: "SQL Injection",
+        regex: /('|")\s*(or|and)\s+.*=|union\s+select|drop\s+table|--/i
     },
     {
-        category: "XSS",
-        patterns: [
-            /<\s*script\b/i,
-            /javascript\s*:/i,
-            /\bonerror\s*=/i,
-            /\bonload\s*=/i,
-            /<\s*iframe\b/i
-        ]
+        type: "XSS",
+        regex: /<\s*script|javascript:|onerror\s*=|onload\s*=/i
     },
     {
-        category: "Local File Inclusion (LFI)",
-        patterns: [
-            /\.\.\/.*\.(php|txt|log|ini|conf)/i,
-            /php:\/\/input/i,
-            /php:\/\/filter/i,
-            /\/etc\/passwd/i
-        ]
+        type: "Local File Inclusion (LFI)",
+        regex: /(?:file|php):\/\//i
     },
     {
-        category: "Path Traversal",
-        patterns: [
-            /\.\.\/\.\.\//i,
-            /\.\.\\\.\.\\/i,
-            /%2e%2e%2f/i,
-            /%2e%2e%5c/i
-        ]
+        type: "Path Traversal",
+        regex: /\.\.\/|\.\.\\|%2e%2e(?:%2f|%5c)/i
     },
     {
-        category: "Command Injection",
-        patterns: [
-            /;\s*(whoami|ipconfig|ifconfig|ping)\b/i,
-            /\|\s*(whoami|ipconfig|ifconfig|ping)\b/i,
-            /\$\(\s*(whoami|id|uname)\s*\)/i
-        ]
+        type: "Command Injection",
+        regex: /;\s*(ls|cat|rm|whoami)\b|\|\||&&/i
     }
 ];
 
 function inspectText(value) {
     const text = String(value ?? "");
 
-    for (const rule of detectionPatterns) {
-        for (const pattern of rule.patterns) {
-            if (pattern.test(text)) {
-                return {
-                    status: "BLOCKED",
-                    category: rule.category,
-                    message: "Suspicious request pattern detected."
-                };
-            }
+    for (const pattern of patterns) {
+        if (pattern.regex.test(text)) {
+            return pattern.type;
         }
     }
 
-    return {
-        status: "SAFE",
-        category: "None",
-        message: "No known suspicious pattern detected."
-    };
+    return null;
 }
 
-// ==========================================
-// GLOBAL REQUEST INSPECTION
-// ==========================================
+// =====================================
+// IP ADDRESS
+// =====================================
+
+function getClientIP(req) {
+    return req.ip || req.socket.remoteAddress || "Unknown";
+}
+
+// =====================================
+// PERSISTENT SECURITY LOGS
+// =====================================
+
+function readLogs() {
+    if (!fs.existsSync(LOG_FILE)) {
+        return [];
+    }
+
+    try {
+        const content = fs.readFileSync(LOG_FILE, "utf8").trim();
+
+        if (!content) return [];
+
+        if (content.startsWith("[")) {
+            const parsed = JSON.parse(content);
+            return Array.isArray(parsed) ? parsed.slice(-500) : [];
+        }
+
+        return content
+            .split(/\r?\n/)
+            .filter(line => line.trim())
+            .flatMap(line => {
+                try {
+                    return [JSON.parse(line)];
+                } catch {
+                    return [];
+                }
+            })
+            .slice(-500);
+
+    } catch (error) {
+        console.error("Log reading error:", error.message);
+        return [];
+    }
+}
+
+function saveLog(data) {
+    const entry = {
+        time: new Date().toISOString(),
+        ip: data.ip || "Unknown",
+        status: data.status || "UNKNOWN",
+        method: data.method || "UNKNOWN",
+        url: data.url || "/",
+        threatType: data.threatType || "None",
+        message: data.message || ""
+    };
+
+    try {
+        fs.appendFileSync(
+            LOG_FILE,
+            JSON.stringify(entry) + "\n",
+            "utf8"
+        );
+    } catch (error) {
+        console.error("Log saving error:", error.message);
+    }
+
+    return entry;
+}
+
+// =====================================
+// RATE LIMITING
+// =====================================
+
+const requestLimits = new Map();
+
+function rateLimitScan(req, res, next) {
+    const ip = getClientIP(req);
+    const now = Date.now();
+
+    let record = requestLimits.get(ip);
+
+    if (!record || now - record.startTime >= WINDOW_MS) {
+        record = {
+            startTime: now,
+            count: 0
+        };
+    }
+
+    record.count++;
+    requestLimits.set(ip, record);
+
+    const remaining = Math.max(0, MAX_REQUESTS - record.count);
+
+    const resetSeconds = Math.ceil(
+        (record.startTime + WINDOW_MS - now) / 1000
+    );
+
+    res.setHeader("X-RateLimit-Limit", MAX_REQUESTS);
+    res.setHeader("X-RateLimit-Remaining", remaining);
+    res.setHeader("X-RateLimit-Reset", resetSeconds);
+
+    if (record.count > MAX_REQUESTS) {
+        res.setHeader("Retry-After", Math.max(1, resetSeconds));
+
+        saveLog({
+            ip,
+            status: "RATE_LIMITED",
+            method: req.method,
+            url: req.originalUrl,
+            message: "Too many scan requests."
+        });
+
+        return res.status(429).json({
+            status: "RATE_LIMITED",
+            message: "Too many scan requests. Please wait and try again."
+        });
+    }
+
+    next();
+}
+
+// =====================================
+// GLOBAL HTTP REQUEST INSPECTION
+// =====================================
 
 app.use((req, res, next) => {
-    const ignoredPaths = [
+    const ignoredRoutes = [
+        "/",
         "/scan",
+        "/api/health",
         "/api/logs",
         "/api/ip-stats",
-        "/api/report.pdf",
-        "/api/health"
+        "/api/report.pdf"
     ];
 
-    if (
-        ignoredPaths.includes(req.path) ||
-        req.path.startsWith("/favicon")
-    ) {
+    if (ignoredRoutes.includes(req.path)) {
         return next();
     }
 
-    let inspectedValue = req.originalUrl;
-
-    try {
-        inspectedValue = decodeURIComponent(inspectedValue);
-    } catch (error) {
-        // Keep original URL if decoding fails.
+    if (path.extname(req.path)) {
+        return next();
     }
 
-    const result = inspectText(inspectedValue);
+    const inspectedData = [
+        req.originalUrl,
+        JSON.stringify(req.body || {}),
+        JSON.stringify(req.headers || {})
+    ].join(" ");
 
-    if (result.status === "BLOCKED") {
+    const threat = inspectText(inspectedData);
+
+    if (threat) {
         saveLog({
-            time: new Date().toISOString(),
             ip: getClientIP(req),
             status: "BLOCKED",
             method: req.method,
             url: req.originalUrl,
-            threatType: result.category,
-            message: result.message
+            threatType: threat,
+            message: "Suspicious HTTP request blocked."
         });
 
         return res.status(403).json({
             status: "BLOCKED",
-            category: result.category,
+            category: threat,
             message: "Suspicious HTTP request blocked."
         });
     }
@@ -194,9 +273,9 @@ app.use((req, res, next) => {
     next();
 });
 
-// ==========================================
-// DASHBOARD
-// ==========================================
+// =====================================
+// STATIC DASHBOARD
+// =====================================
 
 app.use(express.static(PUBLIC_DIR));
 
@@ -204,9 +283,9 @@ app.get("/", (req, res) => {
     res.sendFile(path.join(PUBLIC_DIR, "index.html"));
 });
 
-// ==========================================
-// HEALTH CHECK
-// ==========================================
+// =====================================
+// HEALTH API
+// =====================================
 
 app.get("/api/health", (req, res) => {
     res.json({
@@ -216,323 +295,339 @@ app.get("/api/health", (req, res) => {
     });
 });
 
-// ==========================================
-// SCAN RATE LIMIT
-// ==========================================
-
-const rateLimitStore = new Map();
-
-const RATE_LIMIT = 10;
-const RATE_WINDOW = 60 * 1000;
-
-function scanRateLimit(req, res, next) {
-    const ip = getClientIP(req);
-    const now = Date.now();
-
-    let record = rateLimitStore.get(ip);
-
-    if (!record || now - record.startTime >= RATE_WINDOW) {
-        record = {
-            count: 0,
-            startTime: now
-        };
-    }
-
-    record.count++;
-
-    rateLimitStore.set(ip, record);
-
-    if (record.count > RATE_LIMIT) {
-        saveLog({
-            time: new Date().toISOString(),
-            ip,
-            status: "RATE LIMITED",
-            method: req.method,
-            url: req.originalUrl,
-            threatType: "Rate Limit",
-            message: "Scan request limit exceeded."
-        });
-
-        return res.status(429).json({
-            status: "RATE LIMITED",
-            message: "Too many scan requests. Please wait and try again."
-        });
-    }
-
-    next();
-}
-
-// ==========================================
+// =====================================
 // REQUEST SCANNER
-// ==========================================
+// =====================================
 
-app.post("/scan", scanRateLimit, (req, res) => {
-    const {
-        request,
-        input,
-        method = "GET",
-        url = "/scanner",
-        headers = {},
-        body = ""
-    } = req.body || {};
-
-    const scanInput = request ?? input;
+app.post("/scan", rateLimitScan, (req, res) => {
+    const data = req.body;
 
     if (
-        typeof scanInput !== "string" ||
-        scanInput.trim().length === 0
+        !data ||
+        typeof data !== "object" ||
+        Array.isArray(data) ||
+        typeof data.request !== "string" ||
+        typeof (data.method ?? "GET") !== "string" ||
+        typeof (data.url ?? "/") !== "string" ||
+        typeof (data.body ?? "") !== "string" ||
+        !data.headers ||
+        typeof data.headers !== "object" ||
+        Array.isArray(data.headers)
     ) {
         return res.status(400).json({
             status: "ERROR",
-            message: "Please enter valid text to scan."
+            message: "Please enter valid scan data."
         });
     }
 
-    if (scanInput.length > 20000) {
-        return res.status(413).json({
+    if (
+        data.request.length > 20000 ||
+        data.url.length > 4000 ||
+        data.body.length > 20000
+    ) {
+        return res.status(400).json({
             status: "ERROR",
-            message: "Input is too large to scan."
+            message: "Scan input exceeds the allowed size."
         });
     }
 
-    const combinedInput = [
-        scanInput,
-        String(url),
+    const method = data.method || "GET";
+    const url = data.url || "/";
+    const headers = data.headers || {};
+    const body = data.body || "";
+
+    const inspectedData = [
+        data.request,
+        method,
+        url,
         JSON.stringify(headers),
-        String(body)
+        body
     ].join(" ");
 
-    const result = inspectText(combinedInput);
+    const threat = inspectText(inspectedData);
 
-    const log = {
-        time: new Date().toISOString(),
+    const result = {
         ip: getClientIP(req),
-        status: result.status,
-        method: String(method).slice(0, 20),
-        url: String(url).slice(0, 500),
-        threatType: result.category,
-        message: result.message
+        status: threat ? "BLOCKED" : "SAFE",
+        method,
+        url,
+        threatType: threat || "None",
+        message: threat
+            ? "Suspicious request detected and blocked."
+            : "No known suspicious pattern detected."
     };
 
-    saveLog(log);
+    saveLog(result);
 
-    res.json({
+    res.status(threat ? 403 : 200).json({
         status: result.status,
-        category: result.category,
+        category: result.threatType,
+        method: result.method,
+        url: result.url,
         message: result.message,
-        timestamp: log.time
+        timestamp: new Date().toISOString()
     });
 });
 
-// ==========================================
+// =====================================
 // SECURITY LOGS API
-// ==========================================
+// =====================================
 
 app.get("/api/logs", (req, res) => {
-    const logs = readLogs();
-
-    res.json({
-        status: "success",
-        total: logs.length,
-        logs: logs.slice(-200).reverse()
-    });
+    res.json(
+        readLogs().slice().reverse().slice(0, 200)
+    );
 });
 
-// ==========================================
+// =====================================
 // IP MONITORING API
-// ==========================================
+// =====================================
 
 app.get("/api/ip-stats", (req, res) => {
     const logs = readLogs();
-    const ipMap = new Map();
+    const ipMap = {};
 
     for (const log of logs) {
         const ip = log.ip || "Unknown";
 
-        if (!ipMap.has(ip)) {
-            ipMap.set(ip, {
+        if (!ipMap[ip]) {
+            ipMap[ip] = {
                 ip,
                 totalRequests: 0,
                 safeRequests: 0,
                 blockedRequests: 0,
                 rateLimited: 0,
                 lastSeen: log.time || null
-            });
+            };
         }
 
-        const item = ipMap.get(ip);
+        const item = ipMap[ip];
 
         item.totalRequests++;
 
-        if (log.status === "SAFE") {
-            item.safeRequests++;
-        }
+        if (log.status === "SAFE") item.safeRequests++;
+        if (log.status === "BLOCKED") item.blockedRequests++;
+        if (log.status === "RATE_LIMITED") item.rateLimited++;
 
-        if (log.status === "BLOCKED") {
-            item.blockedRequests++;
-        }
-
-        if (log.status === "RATE LIMITED") {
-            item.rateLimited++;
-        }
-
-        if (
-            !item.lastSeen ||
-            new Date(log.time) > new Date(item.lastSeen)
-        ) {
+        if (log.time && (!item.lastSeen || log.time > item.lastSeen)) {
             item.lastSeen = log.time;
         }
     }
 
-    const data = Array.from(ipMap.values());
-
     res.json({
         status: "success",
-        totalIPs: data.length,
-        data
+        totalIPs: Object.keys(ipMap).length,
+        data: Object.values(ipMap)
     });
 });
 
-// ==========================================
+// =====================================
 // PDF SECURITY REPORT
-// ==========================================
+// =====================================
 
 app.get("/api/report.pdf", (req, res) => {
     try {
         const logs = readLogs();
 
-        res.setHeader(
-            "Content-Type",
-            "application/pdf"
-        );
-
-        res.setHeader(
-            "Content-Disposition",
-            'attachment; filename="SentinelShield_Security_Report.pdf"'
-        );
+        const total = logs.length;
+        const safe = logs.filter(log => log.status === "SAFE").length;
+        const blocked = logs.filter(log => log.status === "BLOCKED").length;
+        const rateLimited = logs.filter(
+            log => log.status === "RATE_LIMITED"
+        ).length;
 
         const doc = new PDFDocument({
+            size: "A4",
             margin: 45,
-            size: "A4"
+            bufferPages: true
         });
+
+        res.setHeader("Content-Type", "application/pdf");
+        res.setHeader(
+            "Content-Disposition",
+            "attachment; filename=SentinelShield_Security_Report.pdf"
+        );
 
         doc.pipe(res);
 
-        doc.fontSize(22)
-            .fillColor("#087f66")
-            .text("SENTINELSHIELD", {
+        const green = "#087f68";
+
+        doc.rect(0, 0, 595, 842).fill("#101b2d");
+
+        doc.fillColor("#42e6b5")
+            .fontSize(30)
+            .text("SENTINELSHIELD", 50, 190, {
                 align: "center"
             });
 
-        doc.moveDown(0.5);
+        doc.fillColor("#ffffff")
+            .fontSize(15)
+            .text("SECURITY OPERATIONS CENTER", {
+                align: "center"
+            });
+
+        doc.moveDown(3);
 
         doc.fontSize(13)
-            .fillColor("#333333")
-            .text("Security Operations Report", {
+            .text("Intrusion Detection & Web Protection System", {
+                align: "center"
+            });
+
+        doc.moveDown(2);
+
+        doc.fontSize(12)
+            .text("Project Developer: Tanushree Sachin Borkar", {
                 align: "center"
             });
 
         doc.moveDown();
 
         doc.fontSize(10)
-            .fillColor("#333333")
-            .text(
-                `Generated: ${new Date().toLocaleString()}`
-            );
+            .text("Generated: " + new Date().toLocaleString(), {
+                align: "center"
+            });
 
-        doc.text("Project Developer: Tanushree Sachin Borkar");
+        doc.addPage();
 
-        doc.moveDown();
-
-        const safe = logs.filter(
-            log => log.status === "SAFE"
-        ).length;
-
-        const blocked = logs.filter(
-            log => log.status === "BLOCKED"
-        ).length;
-
-        const limited = logs.filter(
-            log => log.status === "RATE LIMITED"
-        ).length;
-
-        doc.fontSize(14)
-            .fillColor("#087f66")
-            .text("Security Summary");
-
-        doc.moveDown(0.5);
-
-        doc.fontSize(11)
-            .fillColor("#222222")
-            .text(`Total Requests: ${logs.length}`)
-            .text(`Safe Requests: ${safe}`)
-            .text(`Blocked Requests: ${blocked}`)
-            .text(`Rate Limited Requests: ${limited}`);
-
-        doc.moveDown();
-
-        doc.fontSize(14)
-            .fillColor("#087f66")
-            .text("Recent Security Logs");
-
-        doc.moveDown(0.5);
-
-        const recentLogs = logs.slice(-100).reverse();
-
-        if (recentLogs.length === 0) {
-            doc.fontSize(10)
-                .fillColor("#555555")
-                .text("No security logs available.");
+        function heading(title) {
+            doc.moveDown(0.8);
+            doc.fillColor(green).fontSize(16).text(title);
+            doc.moveDown(0.5);
+            doc.fillColor("#222222");
         }
 
-        for (const log of recentLogs) {
-            if (doc.y > 720) {
+        heading("1. Security Overview");
+
+        doc.fontSize(11);
+        doc.text("Total Logged Events: " + total);
+        doc.text("Safe Requests: " + safe);
+        doc.text("Blocked Requests: " + blocked);
+        doc.text("Rate Limited Requests: " + rateLimited);
+
+        heading("2. Threat Detection Categories");
+
+        for (const pattern of patterns) {
+            const count = logs.filter(
+                log => log.threatType === pattern.type
+            ).length;
+
+            doc.fontSize(11).text(pattern.type + ": " + count);
+        }
+
+        heading("3. System Features");
+
+        [
+            "Request Scanner",
+            "HTTP Request Inspection",
+            "SQL Injection Pattern Detection",
+            "Cross-Site Scripting Pattern Detection",
+            "Local File Inclusion Pattern Detection",
+            "Path Traversal Pattern Detection",
+            "Command Injection Pattern Detection",
+            "IP Monitoring",
+            "Persistent Security Logs",
+            "Rate Limiting",
+            "Security Response Headers",
+            "PDF and CSV Reporting"
+        ].forEach(feature => {
+            doc.fontSize(10).text("- " + feature);
+        });
+
+        heading("4. Recent Security Events");
+
+        const recent = logs.slice(-40).reverse();
+
+        if (recent.length === 0) {
+            doc.fontSize(10).text("No security events recorded.");
+        }
+
+        for (const log of recent) {
+            if (doc.y > 730) {
                 doc.addPage();
             }
 
-            doc.fontSize(9)
-                .fillColor("#222222")
-                .text(`Time: ${log.time || "N/A"}`)
-                .text(`IP: ${log.ip || "Unknown"}`)
-                .text(`Status: ${log.status || "N/A"}`)
-                .text(`Method: ${log.method || "N/A"}`)
-                .text(`URL: ${log.url || "N/A"}`)
-                .text(`Threat: ${log.threatType || "None"}`)
-                .text(`Message: ${log.message || "N/A"}`);
+            doc.fontSize(8).text(
+                `${log.time || ""} | ${log.ip || "Unknown"} | ` +
+                `${log.status || ""} | ${log.threatType || "None"}`
+            );
 
-            doc.moveDown(0.7);
+            doc.text(`${log.method || ""} ${log.url || ""}`);
+            doc.moveDown(0.4);
+        }
+
+        heading("5. Project Limitations");
+
+        doc.fontSize(10).text(
+            "SentinelShield is an educational prototype that uses " +
+            "pattern-based detection. It cannot guarantee detection " +
+            "of every attack. Its in-memory rate limiter is suitable " +
+            "for demonstration and does not provide distributed " +
+            "rate limiting across multiple server instances."
+        );
+
+        heading("6. Future Improvements");
+
+        doc.fontSize(10).text(
+            "Future improvements may include advanced detection, " +
+            "centralized logging, distributed rate limiting, " +
+            "automated security testing and professional security review."
+        );
+
+        const range = doc.bufferedPageRange();
+
+        for (let i = 0; i < range.count; i++) {
+            doc.switchToPage(range.start + i);
+
+            doc.fontSize(8)
+                .fillColor("#777777")
+                .text(
+                    `SentinelShield | Page ${i + 1} of ${range.count}`,
+                    45,
+                    805,
+                    {
+                        width: 505,
+                        align: "center",
+                        lineBreak: false
+                    }
+                );
         }
 
         doc.end();
 
     } catch (error) {
-        console.error("PDF error:", error.message);
+        console.error("PDF generation error:", error.message);
 
         if (!res.headersSent) {
             res.status(500).json({
                 status: "ERROR",
-                message: "Unable to generate security report."
+                message: "Could not generate PDF report."
             });
         }
     }
 });
 
-// ==========================================
+// =====================================
 // ERROR HANDLER
-// ==========================================
+// =====================================
 
 app.use((err, req, res, next) => {
     console.error("Server error:", err.message);
 
+    if (res.headersSent) {
+        return next(err);
+    }
+
     res.status(err.status || 500).json({
         status: "ERROR",
-        message: "An unexpected server error occurred."
+        message: err.status === 413
+            ? "Request body is too large."
+            : "Internal server error."
     });
 });
 
-// ==========================================
+// =====================================
 // 404 HANDLER
-// ==========================================
+// =====================================
 
 app.use((req, res) => {
     res.status(404).json({
@@ -541,19 +636,23 @@ app.use((req, res) => {
     });
 });
 
-// ==========================================
+// =====================================
 // START SERVER
-// ==========================================
+// =====================================
 
 app.listen(PORT, () => {
     console.log("================================");
     console.log("SENTINELSHIELD SERVER");
     console.log("================================");
-    console.log(`Dashboard: http://localhost:${PORT}`);
+    console.log("Dashboard: http://localhost:" + PORT);
+    console.log("Request Scanner: Enabled");
+    console.log("HTTP Inspection: Enabled");
+    console.log("Threat Detection: Enabled");
     console.log("Rate Limit: 10 requests per minute");
     console.log("Persistent Logs: Enabled");
-    console.log("PDF Report: Enabled");
     console.log("IP Monitoring: Enabled");
     console.log("Security Headers: Enabled");
+    console.log("Input Validation: Enabled");
+    console.log("PDF Report: Enabled");
     console.log("================================");
 });
