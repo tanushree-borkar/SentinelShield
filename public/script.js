@@ -35,7 +35,9 @@ function getElement(id) {
 
 function setText(id, value) {
     const element = getElement(id);
-    if (element) element.textContent = String(value ?? "");
+    if (element) {
+        element.textContent = String(value ?? "");
+    }
 }
 
 function escapeHTML(value) {
@@ -63,7 +65,8 @@ function getLogsArray(data) {
 }
 
 /* =====================================
-   API REQUEST - ARRAY RESPONSE FIXED
+   API REQUEST
+   Handles SAFE, BLOCKED AND RATE LIMITED
 ===================================== */
 
 async function apiRequest(url, options = {}) {
@@ -80,18 +83,37 @@ async function apiRequest(url, options = {}) {
         throw new Error("Invalid server response.");
     }
 
+    if (Array.isArray(data)) {
+        if (!response.ok) {
+            throw new Error("Server request failed: " + response.status);
+        }
+
+        return data;
+    }
+
+    const status = String(data?.status || "").toUpperCase();
+
+    // These are expected scanner results, not frontend errors.
+    if (
+        url === API.scan &&
+        (
+            (response.status === 403 && status === "BLOCKED") ||
+            (response.status === 429 && status === "RATE_LIMITED") ||
+            (response.status === 400 && status === "ERROR")
+        )
+    ) {
+        return {
+            ...data,
+            httpCode: response.status
+        };
+    }
+
     if (!response.ok) {
         throw new Error(
             data?.message ||
             data?.error ||
             "Server request failed: " + response.status
         );
-    }
-
-    // IMPORTANT: Preserve direct array responses.
-    // Do not spread arrays into objects.
-    if (Array.isArray(data)) {
-        return data;
     }
 
     return {
@@ -106,20 +128,42 @@ async function apiRequest(url, options = {}) {
 
 function showResult(elementId, data) {
     const element = getElement(elementId);
+
     if (!element) return;
 
-    const status = String(data.status || "UNKNOWN").toUpperCase();
+    const status = String(
+        data.status || "UNKNOWN"
+    ).toUpperCase();
+
     const category = getCategory(data);
+
     const message = data.message || "Scan completed.";
+
+    const timestamp =
+        data.timestamp || new Date().toISOString();
 
     element.innerHTML = `
         <div class="scan-result">
             <h3>${escapeHTML(status)}</h3>
-            <p><strong>HTTP:</strong> ${escapeHTML(data.httpCode ?? "N/A")}</p>
-            <p><strong>Category:</strong> ${escapeHTML(category)}</p>
-            <p><strong>Message:</strong> ${escapeHTML(message)}</p>
-            <p><strong>Time:</strong>
-                ${escapeHTML(data.timestamp || new Date().toISOString())}
+
+            <p>
+                <strong>HTTP:</strong>
+                ${escapeHTML(data.httpCode ?? "N/A")}
+            </p>
+
+            <p>
+                <strong>Category:</strong>
+                ${escapeHTML(category)}
+            </p>
+
+            <p>
+                <strong>Message:</strong>
+                ${escapeHTML(message)}
+            </p>
+
+            <p>
+                <strong>Time:</strong>
+                ${escapeHTML(timestamp)}
             </p>
         </div>
     `;
@@ -163,10 +207,14 @@ async function scanRequest() {
         });
 
         showResult("result", data);
+
         await refreshDashboard();
 
     } catch (error) {
         result.textContent = "Scan Error: " + error.message;
+
+        console.error("Scanner error:", error);
+
     } finally {
         scanInProgress = false;
     }
@@ -181,14 +229,22 @@ async function inspectRequest() {
 
     if (!result) return;
 
-    const method = getElement("httpMethod")?.value || "GET";
-    const url = getElement("requestURL")?.value.trim() || "";
-    const rawHeaders = getElement("requestHeaders")?.value.trim() || "";
-    const body = getElement("requestBody")?.value || "";
+    const method =
+        getElement("httpMethod")?.value || "GET";
+
+    const url =
+        getElement("requestURL")?.value.trim() || "";
+
+    const rawHeaders =
+        getElement("requestHeaders")?.value.trim() || "";
+
+    const body =
+        getElement("requestBody")?.value || "";
 
     if (!url && !rawHeaders && !body.trim()) {
         result.textContent =
             "Please enter request URL, headers or body.";
+
         return;
     }
 
@@ -205,9 +261,11 @@ async function inspectRequest() {
             ) {
                 throw new Error("Invalid headers");
             }
+
         } catch {
             result.textContent =
                 "Invalid headers. Enter headers in JSON format.";
+
             return;
         }
     }
@@ -236,11 +294,14 @@ async function inspectRequest() {
         });
 
         showResult("inspectionResult", data);
+
         await refreshDashboard();
 
     } catch (error) {
         result.textContent =
             "Inspection Error: " + error.message;
+
+        console.error("Inspection error:", error);
     }
 }
 
@@ -252,7 +313,7 @@ async function loadSavedLogs() {
     const container = getElement("logList");
 
     try {
-        if (container && !logs.length) {
+        if (container && logs.length === 0) {
             container.textContent = "Loading security logs...";
         }
 
@@ -284,6 +345,7 @@ function displayLogs() {
     if (!logs.length) {
         container.innerHTML =
             "<p>No security logs available.</p>";
+
         return;
     }
 
@@ -300,6 +362,7 @@ function displayLogs() {
                     <th>Message</th>
                 </tr>
             </thead>
+
             <tbody>
                 ${logs.map(log => `
                     <tr>
@@ -324,6 +387,7 @@ function displayLogs() {
 async function loadDashboardStats() {
     try {
         const data = await apiRequest(API.logs);
+
         const allLogs = getLogsArray(data);
 
         const blocked = allLogs.filter(log =>
@@ -369,6 +433,7 @@ async function loadDashboardStats() {
         setText("commandCount", counts["Command Injection"]);
 
         updateThreatChart(counts);
+
         updateSecurityAlert(blocked, limited);
 
     } catch (error) {
@@ -392,6 +457,7 @@ function updateThreatChart(counts) {
 
     chart.innerHTML = categories.map(category => {
         const value = counts[category] || 0;
+
         const percentage = (value / max) * 100;
 
         return `
@@ -400,6 +466,7 @@ function updateThreatChart(counts) {
                     ${escapeHTML(category)}
                     <strong>${value}</strong>
                 </p>
+
                 <div class="chart-track">
                     <div
                         class="chart-bar"
@@ -441,12 +508,16 @@ async function loadIPStats() {
             ? data.data
             : [];
 
-        setText("totalIPs", data.totalIPs ?? ipData.length);
+        setText(
+            "totalIPs",
+            data.totalIPs ?? ipData.length
+        );
 
         setText(
             "ipTotalRequests",
             ipData.reduce(
-                (sum, item) => sum + Number(item.totalRequests || 0),
+                (sum, item) =>
+                    sum + Number(item.totalRequests || 0),
                 0
             )
         );
@@ -454,7 +525,8 @@ async function loadIPStats() {
         setText(
             "ipSafeRequests",
             ipData.reduce(
-                (sum, item) => sum + Number(item.safeRequests || 0),
+                (sum, item) =>
+                    sum + Number(item.safeRequests || 0),
                 0
             )
         );
@@ -462,7 +534,8 @@ async function loadIPStats() {
         setText(
             "ipBlockedRequests",
             ipData.reduce(
-                (sum, item) => sum + Number(item.blockedRequests || 0),
+                (sum, item) =>
+                    sum + Number(item.blockedRequests || 0),
                 0
             )
         );
@@ -474,7 +547,9 @@ async function loadIPStats() {
         if (!ipData.length) {
             container.innerHTML =
                 "<p>No IP monitoring data available.</p>";
+
             setText("ipStatus", "No IP activity recorded.");
+
             return;
         }
 
@@ -490,6 +565,7 @@ async function loadIPStats() {
                         <th>Last Seen</th>
                     </tr>
                 </thead>
+
                 <tbody>
                     ${ipData.map(item => `
                         <tr>
@@ -509,7 +585,11 @@ async function loadIPStats() {
 
     } catch (error) {
         console.error("IP monitoring error:", error);
-        setText("ipStatus", "IP monitoring unavailable: " + error.message);
+
+        setText(
+            "ipStatus",
+            "IP monitoring unavailable: " + error.message
+        );
     }
 }
 
@@ -579,13 +659,16 @@ function exportSecurityReport() {
     );
 
     const url = URL.createObjectURL(blob);
+
     const link = document.createElement("a");
 
     link.href = url;
     link.download = "SentinelShield_Security_Logs.csv";
 
     document.body.appendChild(link);
+
     link.click();
+
     link.remove();
 
     URL.revokeObjectURL(url);
@@ -615,6 +698,7 @@ async function refreshDashboard() {
             loadIPStats(),
             checkServerHealth()
         ]);
+
     } finally {
         refreshInProgress = false;
     }
@@ -639,6 +723,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     updateClock();
+
     setInterval(updateClock, 1000);
 
     console.log("SENTINELSHIELD ADVANCED SOC INITIALIZED");
