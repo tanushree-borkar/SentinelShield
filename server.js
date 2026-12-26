@@ -25,35 +25,25 @@ if (Number.isInteger(proxyHops) && proxyHops >= 1 && proxyHops <= 3) {
 
 app.disable("x-powered-by");
 
-// =====================================
 // SECURITY HEADERS
-// =====================================
 
 app.use((req, res, next) => {
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    res.setHeader("Permissions-Policy",
-        "camera=(), microphone=(), geolocation=()");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-DNS-Prefetch-Control", "off");
     res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
     next();
 });
 
-// =====================================
 // BODY PARSING
-// =====================================
 
 app.use(express.json({ limit: "100kb" }));
-app.use(express.urlencoded({
-    extended: false,
-    limit: "100kb"
-}));
+app.use(express.urlencoded({ extended: false, limit: "100kb" }));
 
-// =====================================
 // THREAT DETECTION
-// =====================================
 
 const patterns = [
     {
@@ -90,42 +80,28 @@ function inspectText(value) {
     return null;
 }
 
-// =====================================
 // CLIENT IP
-// =====================================
 
 function getClientIP(req) {
     return req.ip || req.socket.remoteAddress || "Unknown";
 }
 
-// =====================================
-// FIXED SECURITY LOG STORAGE
-// =====================================
+// LOG STORAGE
 
 function readLogs() {
-    if (!fs.existsSync(LOG_FILE)) {
-        return [];
-    }
+    if (!fs.existsSync(LOG_FILE)) return [];
 
     try {
         const content = fs.readFileSync(LOG_FILE, "utf8").trim();
 
         if (!content) return [];
 
-        // Normal JSON array
         try {
             const parsed = JSON.parse(content);
-
-            if (Array.isArray(parsed)) {
-                return parsed.slice(-MAX_LOGS);
-            }
-        } catch (error) {
-            // Try recovering older mixed-format log files.
-        }
+            if (Array.isArray(parsed)) return parsed.slice(-MAX_LOGS);
+        } catch (error) {}
 
         const recovered = [];
-
-        // Recover old JSON array followed by appended JSON lines.
         const closingBracket = content.indexOf("]");
 
         if (content.startsWith("[") && closingBracket !== -1) {
@@ -134,13 +110,9 @@ function readLogs() {
                     content.slice(0, closingBracket + 1)
                 );
 
-                if (Array.isArray(oldArray)) {
-                    recovered.push(...oldArray);
-                }
+                if (Array.isArray(oldArray)) recovered.push(...oldArray);
 
-                const remaining = content
-                    .slice(closingBracket + 1)
-                    .trim();
+                const remaining = content.slice(closingBracket + 1).trim();
 
                 if (remaining) {
                     remaining.split(/\r?\n/).forEach(line => {
@@ -149,29 +121,19 @@ function readLogs() {
                             if (item && typeof item === "object") {
                                 recovered.push(item);
                             }
-                        } catch (error) {
-                            console.error("Skipped damaged log line.");
-                        }
+                        } catch (error) {}
                     });
                 }
 
                 return recovered.slice(-MAX_LOGS);
-            } catch (error) {
-                console.error("Old log recovery failed:", error.message);
-            }
+            } catch (error) {}
         }
 
-        // Recover newline-delimited JSON files.
         content.split(/\r?\n/).forEach(line => {
             try {
                 const item = JSON.parse(line.trim());
-
-                if (item && typeof item === "object") {
-                    recovered.push(item);
-                }
-            } catch (error) {
-                console.error("Skipped invalid log line.");
-            }
+                if (item && typeof item === "object") recovered.push(item);
+            } catch (error) {}
         });
 
         return recovered.slice(-MAX_LOGS);
@@ -195,15 +157,11 @@ function saveLog(data) {
 
     try {
         const logs = readLogs();
-
         logs.push(entry);
 
-        const recentLogs = logs.slice(-MAX_LOGS);
-
-        // Write a valid JSON array every time.
         fs.writeFileSync(
             TEMP_LOG_FILE,
-            JSON.stringify(recentLogs, null, 2),
+            JSON.stringify(logs.slice(-MAX_LOGS), null, 2),
             "utf8"
         );
 
@@ -218,17 +176,13 @@ function saveLog(data) {
             if (fs.existsSync(TEMP_LOG_FILE)) {
                 fs.unlinkSync(TEMP_LOG_FILE);
             }
-        } catch (cleanupError) {
-            console.error("Temporary log cleanup failed.");
-        }
+        } catch (cleanupError) {}
     }
 
     return entry;
 }
 
-// =====================================
 // RATE LIMITING
-// =====================================
 
 const requestLimits = new Map();
 
@@ -239,17 +193,13 @@ function rateLimitScan(req, res, next) {
     let record = requestLimits.get(ip);
 
     if (!record || now - record.startTime >= WINDOW_MS) {
-        record = {
-            startTime: now,
-            count: 0
-        };
+        record = { startTime: now, count: 0 };
     }
 
     record.count++;
     requestLimits.set(ip, record);
 
     const remaining = Math.max(0, MAX_REQUESTS - record.count);
-
     const resetSeconds = Math.ceil(
         (record.startTime + WINDOW_MS - now) / 1000
     );
@@ -278,27 +228,16 @@ function rateLimitScan(req, res, next) {
     next();
 }
 
-// =====================================
 // GLOBAL HTTP INSPECTION
-// =====================================
 
 app.use((req, res, next) => {
     const ignoredRoutes = [
-        "/",
-        "/scan",
-        "/api/health",
-        "/api/logs",
-        "/api/ip-stats",
-        "/api/report.pdf"
+        "/", "/scan", "/api/health", "/api/logs",
+        "/api/ip-stats", "/api/report.pdf"
     ];
 
-    if (ignoredRoutes.includes(req.path)) {
-        return next();
-    }
-
-    if (path.extname(req.path)) {
-        return next();
-    }
+    if (ignoredRoutes.includes(req.path)) return next();
+    if (path.extname(req.path)) return next();
 
     const inspectedData = [
         req.originalUrl,
@@ -328,9 +267,7 @@ app.use((req, res, next) => {
     next();
 });
 
-// =====================================
 // DASHBOARD
-// =====================================
 
 app.use(express.static(PUBLIC_DIR));
 
@@ -338,9 +275,7 @@ app.get("/", (req, res) => {
     res.sendFile(path.join(PUBLIC_DIR, "index.html"));
 });
 
-// =====================================
 // HEALTH API
-// =====================================
 
 app.get("/api/health", (req, res) => {
     res.json({
@@ -350,9 +285,7 @@ app.get("/api/health", (req, res) => {
     });
 });
 
-// =====================================
 // REQUEST SCANNER
-// =====================================
 
 app.post("/scan", rateLimitScan, (req, res) => {
     const data = req.body;
@@ -424,19 +357,13 @@ app.post("/scan", rateLimitScan, (req, res) => {
     });
 });
 
-// =====================================
 // SECURITY LOGS API
-// =====================================
 
 app.get("/api/logs", (req, res) => {
-    const logs = readLogs();
-
-    res.json(logs.slice().reverse().slice(0, 200));
+    res.json(readLogs().slice().reverse().slice(0, 200));
 });
 
-// =====================================
 // IP MONITORING API
-// =====================================
 
 app.get("/api/ip-stats", (req, res) => {
     const logs = readLogs();
@@ -457,7 +384,6 @@ app.get("/api/ip-stats", (req, res) => {
         }
 
         const item = ipMap[ip];
-
         item.totalRequests++;
 
         if (log.status === "SAFE") item.safeRequests++;
@@ -476,25 +402,22 @@ app.get("/api/ip-stats", (req, res) => {
     });
 });
 
-// =====================================
-// PDF REPORT
-// =====================================
+// PDF REPORT - IMPROVED LAYOUT
 
 app.get("/api/report.pdf", (req, res) => {
     try {
         const logs = readLogs();
 
         const total = logs.length;
-        const safe = logs.filter(log => log.status === "SAFE").length;
-        const blocked = logs.filter(log => log.status === "BLOCKED").length;
-        const rateLimited = logs.filter(
-            log => log.status === "RATE_LIMITED"
-        ).length;
+        const safe = logs.filter(x => x.status === "SAFE").length;
+        const blocked = logs.filter(x => x.status === "BLOCKED").length;
+        const rateLimited = logs.filter(x => x.status === "RATE_LIMITED").length;
 
         const doc = new PDFDocument({
             size: "A4",
-            margin: 45,
-            bufferPages: true
+            margins: { top: 50, bottom: 55, left: 45, right: 45 },
+            bufferPages: true,
+            autoFirstPage: true
         });
 
         res.setHeader("Content-Type", "application/pdf");
@@ -506,48 +429,68 @@ app.get("/api/report.pdf", (req, res) => {
         doc.pipe(res);
 
         const green = "#087f68";
+        const dark = "#101b2d";
+        const pageWidth = 505;
 
-        doc.rect(0, 0, 595, 842).fill("#101b2d");
+        function addHeading(title) {
+            doc.moveDown(0.8);
+            doc.fillColor(green).font("Helvetica-Bold").fontSize(16);
+            doc.text(title, { width: pageWidth });
+            doc.moveDown(0.5);
+            doc.fillColor("#222222").font("Helvetica");
+        }
+
+        function ensureSpace(height) {
+            if (doc.y + height > 770) {
+                doc.addPage();
+            }
+        }
+
+        // PAGE 1 - COVER
+
+        doc.rect(0, 0, 595.28, 841.89).fill(dark);
 
         doc.fillColor("#42e6b5")
+            .font("Helvetica-Bold")
             .fontSize(30)
-            .text("SENTINELSHIELD", 50, 190, { align: "center" });
+            .text("SENTINELSHIELD", 45, 200, {
+                width: pageWidth,
+                align: "center"
+            });
 
         doc.fillColor("#ffffff")
             .fontSize(15)
-            .text("SECURITY OPERATIONS CENTER", { align: "center" });
-
-        doc.moveDown(3);
-
-        doc.fontSize(13)
-            .text("Intrusion Detection & Web Protection System", {
+            .text("SECURITY OPERATIONS CENTER", 45, 250, {
+                width: pageWidth,
                 align: "center"
             });
 
-        doc.moveDown(2);
+        doc.font("Helvetica")
+            .fontSize(13)
+            .text(
+                "Intrusion Detection & Web Protection System",
+                45, 310,
+                { width: pageWidth, align: "center" }
+            );
 
         doc.fontSize(12)
-            .text("Project Developer: Tanushree Sachin Borkar", {
-                align: "center"
-            });
-
-        doc.moveDown();
+            .text(
+                "Project Developer: Tanushree Sachin Borkar",
+                45, 430,
+                { width: pageWidth, align: "center" }
+            );
 
         doc.fontSize(10)
-            .text("Generated: " + new Date().toLocaleString(), {
-                align: "center"
-            });
+            .text(
+                "Generated: " + new Date().toLocaleString(),
+                45, 465,
+                { width: pageWidth, align: "center" }
+            );
+
+        // PAGE 2 - SECURITY OVERVIEW
 
         doc.addPage();
-
-        function heading(title) {
-            doc.moveDown(0.8);
-            doc.fillColor(green).fontSize(16).text(title);
-            doc.moveDown(0.5);
-            doc.fillColor("#222222");
-        }
-
-        heading("1. Security Overview");
+        addHeading("1. Security Overview");
 
         doc.fontSize(11);
         doc.text("Total Logged Events: " + total);
@@ -555,9 +498,11 @@ app.get("/api/report.pdf", (req, res) => {
         doc.text("Blocked Requests: " + blocked);
         doc.text("Rate Limited Requests: " + rateLimited);
 
-        heading("2. Threat Detection Categories");
+        addHeading("2. Threat Detection Categories");
 
         for (const pattern of patterns) {
+            ensureSpace(25);
+
             const count = logs.filter(
                 log => log.threatType === pattern.type
             ).length;
@@ -565,9 +510,9 @@ app.get("/api/report.pdf", (req, res) => {
             doc.fontSize(11).text(pattern.type + ": " + count);
         }
 
-        heading("3. System Features");
+        addHeading("3. System Features");
 
-        [
+        const features = [
             "Request Scanner",
             "HTTP Request Inspection",
             "SQL Injection Pattern Detection",
@@ -580,11 +525,16 @@ app.get("/api/report.pdf", (req, res) => {
             "Rate Limiting",
             "Security Response Headers",
             "PDF and CSV Reporting"
-        ].forEach(feature => {
-            doc.fontSize(10).text("- " + feature);
-        });
+        ];
 
-        heading("4. Recent Security Events");
+        for (const feature of features) {
+            ensureSpace(22);
+            doc.fontSize(10).text("- " + feature);
+        }
+
+        // PAGE 3 ONWARD - RECENT EVENTS
+
+        addHeading("4. Recent Security Events");
 
         const recent = logs.slice(-40).reverse();
 
@@ -593,20 +543,31 @@ app.get("/api/report.pdf", (req, res) => {
         }
 
         for (const log of recent) {
-            if (doc.y > 730) {
-                doc.addPage();
-            }
+            ensureSpace(48);
 
-            doc.fontSize(8).text(
-                `${log.time || ""} | ${log.ip || "Unknown"} | ` +
-                `${log.status || ""} | ${log.threatType || "None"}`
-            );
+            doc.font("Helvetica-Bold")
+                .fontSize(8)
+                .fillColor("#222222")
+                .text(
+                    `${log.time || ""} | ${log.ip || "Unknown"} | ` +
+                    `${log.status || ""} | ${log.threatType || "None"}`,
+                    { width: pageWidth }
+                );
 
-            doc.text(`${log.method || ""} ${log.url || ""}`);
-            doc.moveDown(0.4);
+            doc.font("Helvetica")
+                .fontSize(8)
+                .text(
+                    `${log.method || ""} ${log.url || ""}`,
+                    { width: pageWidth }
+                );
+
+            doc.moveDown(0.5);
         }
 
-        heading("5. Project Limitations");
+        // LIMITATIONS
+
+        ensureSpace(125);
+        addHeading("5. Project Limitations");
 
         doc.fontSize(10).text(
             "SentinelShield is an educational prototype that uses " +
@@ -614,34 +575,47 @@ app.get("/api/report.pdf", (req, res) => {
             "of every attack. Its in-memory rate limiter is suitable " +
             "for demonstration and does not provide distributed " +
             "rate limiting across multiple server instances. " +
-            "Local file logs on ephemeral hosting may not survive restarts."
+            "Local file logs on ephemeral hosting may not survive restarts.",
+            { width: pageWidth, lineGap: 3 }
         );
 
-        heading("6. Future Improvements");
+        // FUTURE IMPROVEMENTS
+
+        ensureSpace(110);
+        addHeading("6. Future Improvements");
 
         doc.fontSize(10).text(
             "Future improvements may include advanced detection, " +
             "centralized logging, distributed rate limiting, " +
-            "automated security testing and professional security review."
+            "automated security testing and professional security review.",
+            { width: pageWidth, lineGap: 3 }
         );
+
+        // FOOTERS AND PAGE NUMBERS
 
         const range = doc.bufferedPageRange();
 
         for (let i = 0; i < range.count; i++) {
             doc.switchToPage(range.start + i);
 
-            doc.fontSize(8)
-                .fillColor("#777777")
-                .text(
-                    `SentinelShield | Page ${i + 1} of ${range.count}`,
-                    45,
-                    805,
-                    {
-                        width: 505,
-                        align: "center",
-                        lineBreak: false
-                    }
-                );
+            if (i > 0) {
+                doc.save();
+                doc.strokeColor("#dddddd")
+                    .moveTo(45, 790)
+                    .lineTo(550, 790)
+                    .stroke();
+
+                doc.font("Helvetica")
+                    .fontSize(8)
+                    .fillColor("#777777")
+                    .text(
+                        `SentinelShield | Page ${i + 1} of ${range.count}`,
+                        45, 800,
+                        { width: pageWidth, align: "center", lineBreak: false }
+                    );
+
+                doc.restore();
+            }
         }
 
         doc.end();
@@ -658,16 +632,12 @@ app.get("/api/report.pdf", (req, res) => {
     }
 });
 
-// =====================================
 // ERROR HANDLER
-// =====================================
 
 app.use((err, req, res, next) => {
     console.error("Server error:", err.message);
 
-    if (res.headersSent) {
-        return next(err);
-    }
+    if (res.headersSent) return next(err);
 
     res.status(err.status || 500).json({
         status: "ERROR",
@@ -677,9 +647,7 @@ app.use((err, req, res, next) => {
     });
 });
 
-// =====================================
 // 404 HANDLER
-// =====================================
 
 app.use((req, res) => {
     res.status(404).json({
@@ -688,9 +656,7 @@ app.use((req, res) => {
     });
 });
 
-// =====================================
 // START SERVER
-// =====================================
 
 app.listen(PORT, () => {
     console.log("================================");
