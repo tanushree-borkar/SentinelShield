@@ -24,9 +24,9 @@ const categories = [
     "Command Injection"
 ];
 
-/* =========================================
+/* =====================================
    COMMON FUNCTIONS
-========================================= */
+===================================== */
 
 function getElement(id) {
     return document.getElementById(id);
@@ -48,13 +48,10 @@ function escapeHTML(value) {
 }
 
 function getCategory(log) {
-    const category =
-        log?.category ||
+    return log?.category ||
         log?.threatType ||
         log?.threat_type ||
         "None";
-
-    return category;
 }
 
 function getLogsArray(data) {
@@ -63,9 +60,9 @@ function getLogsArray(data) {
     return [];
 }
 
-/* =========================================
+/* =====================================
    API REQUEST
-========================================= */
+===================================== */
 
 async function apiRequest(url, options = {}) {
     const response = await fetch(url, {
@@ -82,7 +79,7 @@ async function apiRequest(url, options = {}) {
     }
 
     if (!response.ok && !data.status) {
-        throw new Error("Server request failed: " + response.status);
+        throw new Error(data.message || "Server request failed: " + response.status);
     }
 
     return {
@@ -91,9 +88,9 @@ async function apiRequest(url, options = {}) {
     };
 }
 
-/* =========================================
+/* =====================================
    SCAN RESULT DISPLAY
-========================================= */
+===================================== */
 
 function showResult(elementId, data) {
     const element = getElement(elementId);
@@ -116,9 +113,9 @@ function showResult(elementId, data) {
     `;
 }
 
-/* =========================================
-   REQUEST SCANNER
-========================================= */
+/* =====================================
+   REQUEST SCANNER - FIXED
+===================================== */
 
 async function scanRequest() {
     if (scanInProgress) return;
@@ -144,7 +141,13 @@ async function scanRequest() {
             headers: {
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify({ request })
+            body: JSON.stringify({
+                request: request,
+                method: "GET",
+                url: "/scanner",
+                headers: {},
+                body: ""
+            })
         });
 
         showResult("result", data);
@@ -157,9 +160,9 @@ async function scanRequest() {
     }
 }
 
-/* =========================================
+/* =====================================
    HTTP REQUEST INSPECTOR
-========================================= */
+===================================== */
 
 async function inspectRequest() {
     const result = getElement("inspectionResult");
@@ -168,8 +171,7 @@ async function inspectRequest() {
 
     const method = getElement("httpMethod")?.value || "GET";
     const url = getElement("requestURL")?.value.trim() || "";
-    const rawHeaders =
-        getElement("requestHeaders")?.value.trim() || "";
+    const rawHeaders = getElement("requestHeaders")?.value.trim() || "";
     const body = getElement("requestBody")?.value || "";
 
     if (!url && !rawHeaders && !body.trim()) {
@@ -230,9 +232,9 @@ async function inspectRequest() {
     }
 }
 
-/* =========================================
+/* =====================================
    SECURITY LOGS
-========================================= */
+===================================== */
 
 async function loadSavedLogs() {
     try {
@@ -294,9 +296,9 @@ function displayLogs() {
     `).join("");
 }
 
-/* =========================================
+/* =====================================
    DASHBOARD STATISTICS
-========================================= */
+===================================== */
 
 async function loadDashboardStats() {
     try {
@@ -314,6 +316,7 @@ async function loadDashboardStats() {
         ).length;
 
         const limited = allLogs.filter(log =>
+            log.status === "RATE_LIMITED" ||
             log.status === "RATE LIMITED"
         ).length;
 
@@ -353,9 +356,9 @@ async function loadDashboardStats() {
     }
 }
 
-/* =========================================
+/* =====================================
    THREAT DISTRIBUTION CHART
-========================================= */
+===================================== */
 
 function updateThreatChart(counts) {
     const chart = getElement("threatChart");
@@ -389,9 +392,9 @@ function updateThreatChart(counts) {
     }).join("");
 }
 
-/* =========================================
+/* =====================================
    SECURITY ALERT
-========================================= */
+===================================== */
 
 function updateSecurityAlert(blocked, limited) {
     setText(
@@ -407,9 +410,9 @@ function updateSecurityAlert(blocked, limited) {
     );
 }
 
-/* =========================================
+/* =====================================
    IP MONITORING
-========================================= */
+===================================== */
 
 async function loadIPStats() {
     try {
@@ -491,9 +494,9 @@ async function loadIPStats() {
     }
 }
 
-/* =========================================
+/* =====================================
    BACKEND HEALTH MONITOR
-========================================= */
+===================================== */
 
 async function checkServerHealth() {
     try {
@@ -514,9 +517,9 @@ async function checkServerHealth() {
     }
 }
 
-/* =========================================
+/* =====================================
    CSV EXPORT
-========================================= */
+===================================== */
 
 function exportSecurityReport() {
     if (!logs.length) {
@@ -569,17 +572,17 @@ function exportSecurityReport() {
     URL.revokeObjectURL(url);
 }
 
-/* =========================================
+/* =====================================
    PDF REPORT
-========================================= */
+===================================== */
 
 function downloadPDFReport() {
     window.location.href = API.report;
 }
 
-/* =========================================
+/* =====================================
    REFRESH ALL DASHBOARD DATA
-========================================= */
+===================================== */
 
 async function refreshDashboard() {
     await Promise.allSettled([
@@ -590,9 +593,9 @@ async function refreshDashboard() {
     ]);
 }
 
-/* =========================================
+/* =====================================
    LIVE CLOCK AND AUTO REFRESH
-========================================= */
+===================================== */
 
 document.addEventListener("DOMContentLoaded", () => {
 
@@ -619,9 +622,9 @@ document.addEventListener("DOMContentLoaded", () => {
     );
 });
 
-/* =========================================
+/* =====================================
    GLOBAL FUNCTIONS FOR HTML BUTTONS
-========================================= */
+===================================== */
 
 window.scanRequest = scanRequest;
 window.inspectRequest = inspectRequest;
