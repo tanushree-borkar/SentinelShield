@@ -7,6 +7,7 @@
 
 let logs = [];
 let scanInProgress = false;
+let refreshInProgress = false;
 
 const API = {
     scan: "/scan",
@@ -57,11 +58,12 @@ function getCategory(log) {
 function getLogsArray(data) {
     if (Array.isArray(data)) return data;
     if (Array.isArray(data?.logs)) return data.logs;
+    if (Array.isArray(data?.data)) return data.data;
     return [];
 }
 
 /* =====================================
-   API REQUEST
+   API REQUEST - ARRAY RESPONSE FIXED
 ===================================== */
 
 async function apiRequest(url, options = {}) {
@@ -78,8 +80,18 @@ async function apiRequest(url, options = {}) {
         throw new Error("Invalid server response.");
     }
 
-    if (!response.ok && !data.status) {
-        throw new Error(data.message || "Server request failed: " + response.status);
+    if (!response.ok) {
+        throw new Error(
+            data?.message ||
+            data?.error ||
+            "Server request failed: " + response.status
+        );
+    }
+
+    // IMPORTANT: Preserve direct array responses.
+    // Do not spread arrays into objects.
+    if (Array.isArray(data)) {
+        return data;
     }
 
     return {
@@ -103,7 +115,7 @@ function showResult(elementId, data) {
     element.innerHTML = `
         <div class="scan-result">
             <h3>${escapeHTML(status)}</h3>
-            <p><strong>HTTP:</strong> ${escapeHTML(data.httpCode)}</p>
+            <p><strong>HTTP:</strong> ${escapeHTML(data.httpCode ?? "N/A")}</p>
             <p><strong>Category:</strong> ${escapeHTML(category)}</p>
             <p><strong>Message:</strong> ${escapeHTML(message)}</p>
             <p><strong>Time:</strong>
@@ -114,7 +126,7 @@ function showResult(elementId, data) {
 }
 
 /* =====================================
-   REQUEST SCANNER - FIXED
+   REQUEST SCANNER
 ===================================== */
 
 async function scanRequest() {
@@ -142,7 +154,7 @@ async function scanRequest() {
                 "Content-Type": "application/json"
             },
             body: JSON.stringify({
-                request: request,
+                request,
                 method: "GET",
                 url: "/scanner",
                 headers: {},
@@ -191,7 +203,7 @@ async function inspectRequest() {
                 headers === null ||
                 Array.isArray(headers)
             ) {
-                throw new Error();
+                throw new Error("Invalid headers");
             }
         } catch {
             result.textContent =
@@ -237,22 +249,30 @@ async function inspectRequest() {
 ===================================== */
 
 async function loadSavedLogs() {
+    const container = getElement("logList");
+
     try {
+        if (container && !logs.length) {
+            container.textContent = "Loading security logs...";
+        }
+
         const data = await apiRequest(API.logs);
 
         logs = getLogsArray(data);
 
         displayLogs();
 
+        return logs;
+
     } catch (error) {
         console.error("Log loading error:", error);
 
-        const container = getElement("logList");
-
         if (container) {
             container.textContent =
-                "Unable to load security logs.";
+                "Unable to load security logs: " + error.message;
         }
+
+        return [];
     }
 }
 
@@ -267,33 +287,34 @@ function displayLogs() {
         return;
     }
 
-    container.innerHTML = logs.map(log => `
-        <div class="log-entry">
-            <strong>${escapeHTML(log.status || "UNKNOWN")}</strong>
-
-            <span>
-                Category: ${escapeHTML(getCategory(log))}
-            </span>
-
-            <span>
-                IP: ${escapeHTML(log.ip || "Unknown")}
-            </span>
-
-            <span>
-                Method: ${escapeHTML(log.method || "N/A")}
-            </span>
-
-            <span>
-                URL: ${escapeHTML(log.url || "N/A")}
-            </span>
-
-            <span>
-                Time: ${escapeHTML(log.time || "N/A")}
-            </span>
-
-            <p>${escapeHTML(log.message || "No message")}</p>
-        </div>
-    `).join("");
+    container.innerHTML = `
+        <table>
+            <thead>
+                <tr>
+                    <th>Status</th>
+                    <th>Category</th>
+                    <th>IP Address</th>
+                    <th>Method</th>
+                    <th>URL</th>
+                    <th>Time</th>
+                    <th>Message</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${logs.map(log => `
+                    <tr>
+                        <td>${escapeHTML(log.status || "UNKNOWN")}</td>
+                        <td>${escapeHTML(getCategory(log))}</td>
+                        <td>${escapeHTML(log.ip || "Unknown")}</td>
+                        <td>${escapeHTML(log.method || "N/A")}</td>
+                        <td>${escapeHTML(log.url || "N/A")}</td>
+                        <td>${escapeHTML(log.time || log.timestamp || "N/A")}</td>
+                        <td>${escapeHTML(log.message || "No message")}</td>
+                    </tr>
+                `).join("")}
+            </tbody>
+        </table>
+    `;
 }
 
 /* =====================================
@@ -305,22 +326,21 @@ async function loadDashboardStats() {
         const data = await apiRequest(API.logs);
         const allLogs = getLogsArray(data);
 
-        const total = allLogs.length;
-
         const blocked = allLogs.filter(log =>
-            log.status === "BLOCKED"
+            String(log.status).toUpperCase() === "BLOCKED"
         ).length;
 
         const safe = allLogs.filter(log =>
-            log.status === "SAFE"
+            String(log.status).toUpperCase() === "SAFE"
         ).length;
 
         const limited = allLogs.filter(log =>
-            log.status === "RATE_LIMITED" ||
-            log.status === "RATE LIMITED"
+            ["RATE_LIMITED", "RATE LIMITED"].includes(
+                String(log.status).toUpperCase()
+            )
         ).length;
 
-        setText("totalRequests", total);
+        setText("totalRequests", allLogs.length);
         setText("threats", blocked + limited);
         setText("blocked", blocked);
         setText("safeRequests", safe);
@@ -335,8 +355,8 @@ async function loadDashboardStats() {
             const category = getCategory(log);
 
             if (
-                counts[category] !== undefined &&
-                log.status === "BLOCKED"
+                Object.prototype.hasOwnProperty.call(counts, category) &&
+                String(log.status).toUpperCase() === "BLOCKED"
             ) {
                 counts[category]++;
             }
@@ -380,7 +400,6 @@ function updateThreatChart(counts) {
                     ${escapeHTML(category)}
                     <strong>${value}</strong>
                 </p>
-
                 <div class="chart-track">
                     <div
                         class="chart-bar"
@@ -455,6 +474,7 @@ async function loadIPStats() {
         if (!ipData.length) {
             container.innerHTML =
                 "<p>No IP monitoring data available.</p>";
+            setText("ipStatus", "No IP activity recorded.");
             return;
         }
 
@@ -470,7 +490,6 @@ async function loadIPStats() {
                         <th>Last Seen</th>
                     </tr>
                 </thead>
-
                 <tbody>
                     ${ipData.map(item => `
                         <tr>
@@ -490,7 +509,7 @@ async function loadIPStats() {
 
     } catch (error) {
         console.error("IP monitoring error:", error);
-        setText("ipStatus", "IP monitoring unavailable.");
+        setText("ipStatus", "IP monitoring unavailable: " + error.message);
     }
 }
 
@@ -544,7 +563,7 @@ function exportSecurityReport() {
         headers.map(quote).join(","),
 
         ...logs.map(log => [
-            log.time,
+            log.time || log.timestamp,
             log.ip,
             log.status,
             log.method,
@@ -585,12 +604,20 @@ function downloadPDFReport() {
 ===================================== */
 
 async function refreshDashboard() {
-    await Promise.allSettled([
-        loadSavedLogs(),
-        loadDashboardStats(),
-        loadIPStats(),
-        checkServerHealth()
-    ]);
+    if (refreshInProgress) return;
+
+    refreshInProgress = true;
+
+    try {
+        await Promise.allSettled([
+            loadSavedLogs(),
+            loadDashboardStats(),
+            loadIPStats(),
+            checkServerHealth()
+        ]);
+    } finally {
+        refreshInProgress = false;
+    }
 }
 
 /* =====================================
@@ -601,25 +628,20 @@ document.addEventListener("DOMContentLoaded", () => {
 
     refreshDashboard();
 
-    // Refresh dashboard every 5 seconds
     setInterval(refreshDashboard, 5000);
 
-    // Live clock
     function updateClock() {
         const clock = getElement("liveClock");
 
         if (clock) {
-            clock.textContent =
-                new Date().toLocaleString();
+            clock.textContent = new Date().toLocaleString();
         }
     }
 
     updateClock();
     setInterval(updateClock, 1000);
 
-    console.log(
-        "SENTINELSHIELD ADVANCED SOC INITIALIZED"
-    );
+    console.log("SENTINELSHIELD ADVANCED SOC INITIALIZED");
 });
 
 /* =====================================
