@@ -9,9 +9,11 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, "public");
 const LOG_FILE = path.join(__dirname, "security_logs.json");
+const TEMP_LOG_FILE = LOG_FILE + ".tmp";
 
 const MAX_REQUESTS = 10;
 const WINDOW_MS = 60 * 1000;
+const MAX_LOGS = 500;
 
 const proxyHops = Number(process.env.TRUST_PROXY_HOPS || 0);
 
@@ -28,27 +30,14 @@ app.disable("x-powered-by");
 // =====================================
 
 app.use((req, res, next) => {
-    console.log("SECURITY MIDDLEWARE LOADED:", req.method, req.path);
-
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("X-Frame-Options", "DENY");
     res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
-    res.setHeader(
-        "Permissions-Policy",
-        "camera=(), microphone=(), geolocation=()"
-    );
+    res.setHeader("Permissions-Policy",
+        "camera=(), microphone=(), geolocation=()");
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-DNS-Prefetch-Control", "off");
     res.setHeader("X-Permitted-Cross-Domain-Policies", "none");
-
-    console.log("SECURITY HEADERS SET:", res.getHeaders());
-
-    // DEBUG: Inspect headers immediately before response finishes.
-    res.on("finish", () => {
-        console.log("FINAL RESPONSE STATUS:", res.statusCode);
-        console.log("FINAL RESPONSE HEADERS:", res.getHeaders());
-    });
-
     next();
 });
 
@@ -57,14 +46,13 @@ app.use((req, res, next) => {
 // =====================================
 
 app.use(express.json({ limit: "100kb" }));
-
 app.use(express.urlencoded({
     extended: false,
     limit: "100kb"
 }));
 
 // =====================================
-// DETECTION PATTERNS
+// THREAT DETECTION
 // =====================================
 
 const patterns = [
@@ -103,7 +91,7 @@ function inspectText(value) {
 }
 
 // =====================================
-// IP ADDRESS
+// CLIENT IP
 // =====================================
 
 function getClientIP(req) {
@@ -111,7 +99,7 @@ function getClientIP(req) {
 }
 
 // =====================================
-// PERSISTENT SECURITY LOGS
+// FIXED SECURITY LOG STORAGE
 // =====================================
 
 function readLogs() {
@@ -124,22 +112,69 @@ function readLogs() {
 
         if (!content) return [];
 
-        if (content.startsWith("[")) {
+        // Normal JSON array
+        try {
             const parsed = JSON.parse(content);
-            return Array.isArray(parsed) ? parsed.slice(-500) : [];
+
+            if (Array.isArray(parsed)) {
+                return parsed.slice(-MAX_LOGS);
+            }
+        } catch (error) {
+            // Try recovering older mixed-format log files.
         }
 
-        return content
-            .split(/\r?\n/)
-            .filter(line => line.trim())
-            .flatMap(line => {
-                try {
-                    return [JSON.parse(line)];
-                } catch {
-                    return [];
+        const recovered = [];
+
+        // Recover old JSON array followed by appended JSON lines.
+        const closingBracket = content.indexOf("]");
+
+        if (content.startsWith("[") && closingBracket !== -1) {
+            try {
+                const oldArray = JSON.parse(
+                    content.slice(0, closingBracket + 1)
+                );
+
+                if (Array.isArray(oldArray)) {
+                    recovered.push(...oldArray);
                 }
-            })
-            .slice(-500);
+
+                const remaining = content
+                    .slice(closingBracket + 1)
+                    .trim();
+
+                if (remaining) {
+                    remaining.split(/\r?\n/).forEach(line => {
+                        try {
+                            const item = JSON.parse(line.trim());
+                            if (item && typeof item === "object") {
+                                recovered.push(item);
+                            }
+                        } catch (error) {
+                            console.error("Skipped damaged log line.");
+                        }
+                    });
+                }
+
+                return recovered.slice(-MAX_LOGS);
+            } catch (error) {
+                console.error("Old log recovery failed:", error.message);
+            }
+        }
+
+        // Recover newline-delimited JSON files.
+        content.split(/\r?\n/).forEach(line => {
+            try {
+                const item = JSON.parse(line.trim());
+
+                if (item && typeof item === "object") {
+                    recovered.push(item);
+                }
+            } catch (error) {
+                console.error("Skipped invalid log line.");
+            }
+        });
+
+        return recovered.slice(-MAX_LOGS);
 
     } catch (error) {
         console.error("Log reading error:", error.message);
@@ -159,13 +194,33 @@ function saveLog(data) {
     };
 
     try {
-        fs.appendFileSync(
-            LOG_FILE,
-            JSON.stringify(entry) + "\n",
+        const logs = readLogs();
+
+        logs.push(entry);
+
+        const recentLogs = logs.slice(-MAX_LOGS);
+
+        // Write a valid JSON array every time.
+        fs.writeFileSync(
+            TEMP_LOG_FILE,
+            JSON.stringify(recentLogs, null, 2),
             "utf8"
         );
+
+        fs.renameSync(TEMP_LOG_FILE, LOG_FILE);
+
+        console.log("SECURITY LOG SAVED:", entry.status, entry.ip);
+
     } catch (error) {
         console.error("Log saving error:", error.message);
+
+        try {
+            if (fs.existsSync(TEMP_LOG_FILE)) {
+                fs.unlinkSync(TEMP_LOG_FILE);
+            }
+        } catch (cleanupError) {
+            console.error("Temporary log cleanup failed.");
+        }
     }
 
     return entry;
@@ -224,7 +279,7 @@ function rateLimitScan(req, res, next) {
 }
 
 // =====================================
-// GLOBAL HTTP REQUEST INSPECTION
+// GLOBAL HTTP INSPECTION
 // =====================================
 
 app.use((req, res, next) => {
@@ -274,7 +329,7 @@ app.use((req, res, next) => {
 });
 
 // =====================================
-// STATIC DASHBOARD
+// DASHBOARD
 // =====================================
 
 app.use(express.static(PUBLIC_DIR));
@@ -374,9 +429,9 @@ app.post("/scan", rateLimitScan, (req, res) => {
 // =====================================
 
 app.get("/api/logs", (req, res) => {
-    res.json(
-        readLogs().slice().reverse().slice(0, 200)
-    );
+    const logs = readLogs();
+
+    res.json(logs.slice().reverse().slice(0, 200));
 });
 
 // =====================================
@@ -422,7 +477,7 @@ app.get("/api/ip-stats", (req, res) => {
 });
 
 // =====================================
-// PDF SECURITY REPORT
+// PDF REPORT
 // =====================================
 
 app.get("/api/report.pdf", (req, res) => {
@@ -456,15 +511,11 @@ app.get("/api/report.pdf", (req, res) => {
 
         doc.fillColor("#42e6b5")
             .fontSize(30)
-            .text("SENTINELSHIELD", 50, 190, {
-                align: "center"
-            });
+            .text("SENTINELSHIELD", 50, 190, { align: "center" });
 
         doc.fillColor("#ffffff")
             .fontSize(15)
-            .text("SECURITY OPERATIONS CENTER", {
-                align: "center"
-            });
+            .text("SECURITY OPERATIONS CENTER", { align: "center" });
 
         doc.moveDown(3);
 
@@ -525,7 +576,7 @@ app.get("/api/report.pdf", (req, res) => {
             "Path Traversal Pattern Detection",
             "Command Injection Pattern Detection",
             "IP Monitoring",
-            "Persistent Security Logs",
+            "Security Logs",
             "Rate Limiting",
             "Security Response Headers",
             "PDF and CSV Reporting"
@@ -562,7 +613,8 @@ app.get("/api/report.pdf", (req, res) => {
             "pattern-based detection. It cannot guarantee detection " +
             "of every attack. Its in-memory rate limiter is suitable " +
             "for demonstration and does not provide distributed " +
-            "rate limiting across multiple server instances."
+            "rate limiting across multiple server instances. " +
+            "Local file logs on ephemeral hosting may not survive restarts."
         );
 
         heading("6. Future Improvements");
@@ -649,7 +701,7 @@ app.listen(PORT, () => {
     console.log("HTTP Inspection: Enabled");
     console.log("Threat Detection: Enabled");
     console.log("Rate Limit: 10 requests per minute");
-    console.log("Persistent Logs: Enabled");
+    console.log("Security Logs: Enabled");
     console.log("IP Monitoring: Enabled");
     console.log("Security Headers: Enabled");
     console.log("Input Validation: Enabled");
